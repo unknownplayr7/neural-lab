@@ -106,7 +106,7 @@ def test_load_experiment_record_returns_none_for_corrupt_record(tmp_path: Path):
     "history",
     [
         ["not a metric record"],
-        [{"epoch": 1.0, "val_loss": 1.2}],
+        [{"val_loss": 1.2, "val_accuracy": 0.8}],
         [{"epoch": 1.0, "val_loss": 1.2, "val_accuracy": "0.8"}],
         [{"epoch": True, "val_loss": 1.2, "val_accuracy": 0.8}],
         [{"epoch": 1.0, "val_loss": float("nan"), "val_accuracy": 0.8}],
@@ -136,3 +136,16 @@ def test_experiment_history_validation_keeps_comparison_compatible_records(tmp_p
     loaded = load_experiment_records(tmp_path)
     assert len(loaded) == 1
     assert comparison_rows(loaded)[0]["Best validation accuracy"] == 0.7
+
+
+def test_experiment_history_validation_accepts_checkpoint_progress_rows(tmp_path: Path):
+    record = create_experiment_record(CONFIG, architecture="CifarCNN", device="cpu")
+    record["history"] = [{"epoch": 1.0}, {"epoch": 2.0}]
+    save_experiment_record(record, tmp_path)
+
+    loaded = load_experiment_records(tmp_path)
+    assert len(loaded) == 1
+    row = comparison_rows(loaded)[0]
+    assert row["Epochs"] == 2
+    assert row["Best validation accuracy"] is None
+    assert row["Best validation loss"] is None

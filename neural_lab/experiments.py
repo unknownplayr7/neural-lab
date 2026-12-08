@@ -4,11 +4,11 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import json
+import math
 import os
 from pathlib import Path
 import platform
 import tempfile
-import math
 from typing import Any
 from uuid import UUID, uuid4
 import warnings
@@ -64,9 +64,9 @@ def _validate_history(history: Any) -> None:
     """Validate metric rows used by training history and run comparison."""
     if not isinstance(history, list):
         raise ValueError("Experiment history must be a list")
-    required = ("epoch", "val_loss", "val_accuracy")
+    required = ("epoch",)
     optional = (
-        "train_loss", "train_accuracy", "seconds",
+        "train_loss", "train_accuracy", "val_loss", "val_accuracy", "seconds",
         "learning_rate", "next_learning_rate", "early_stopped",
     )
     for index, row in enumerate(history):
@@ -84,9 +84,9 @@ def _validate_history(history: Any) -> None:
                 raise ValueError(f"{prefix} metric {key!r} must be a finite number")
         if row["epoch"] < 1:
             raise ValueError(f"{prefix} epoch must be positive")
-        if row["val_loss"] < 0:
+        if "val_loss" in row and row["val_loss"] < 0:
             raise ValueError(f"{prefix} val_loss cannot be negative")
-        if not 0 <= row["val_accuracy"] <= 1:
+        if "val_accuracy" in row and not 0 <= row["val_accuracy"] <= 1:
             raise ValueError(f"{prefix} val_accuracy must be between 0 and 1")
         for key in ("train_loss", "seconds"):
             if key in row and row[key] < 0:
@@ -223,7 +223,9 @@ def comparison_rows(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
     for record in records:
         history = record.get("history", [])
         test = record.get("test_metrics") or {}
-        best = max(history, key=lambda item: item.get("val_accuracy", float("-inf")), default={})
+        accuracy_rows = [item for item in history if "val_accuracy" in item]
+        loss_values = [item["val_loss"] for item in history if "val_loss" in item]
+        best = max(accuracy_rows, key=lambda item: item["val_accuracy"], default={})
         rows.append({
             "Run ID": record["run_id"][:8],
             "Created (UTC)": record["created_at"],
@@ -232,10 +234,7 @@ def comparison_rows(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
             "Device": record["device"],
             "Epochs": len(history),
             "Best validation accuracy": best.get("val_accuracy"),
-            "Best validation loss": min(
-                (item.get("val_loss", float("inf")) for item in history),
-                default=None,
-            ),
+            "Best validation loss": min(loss_values, default=None),
             "Test accuracy": test.get("accuracy"),
             "Test examples": test.get("examples"),
             "Seed": record["run_config"].get("seed"),
