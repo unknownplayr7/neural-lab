@@ -51,6 +51,7 @@ def _checkpoint_bytes(*, config=None, with_optimizer=True, with_scheduler=False,
         history=[{"epoch": 1.0}, {"epoch": 2.0}, {"epoch": 3.0}, {"epoch": 4.0}],
         run_config=config,
         experiment_record_id=experiment_record_id,
+        history_schema_version=None,
     )
     return buffer.getvalue()
 
@@ -183,3 +184,55 @@ def test_checkpoint_resume_continues_updating_original_experiment_record(tmp_pat
     assert reloaded["run_id"] == record["run_id"]
     assert len(reloaded["history"]) == 5
     assert reloaded["history"][-1]["epoch"] == 5.0
+
+
+def test_restore_preserves_rng_state_and_accepts_legacy_without_it():
+    data = _checkpoint_bytes(config=COMPLETE_CONFIG)
+    payload = torch.load(io.BytesIO(data), weights_only=True)
+    assert isinstance(payload["rng_state"], dict)
+    restored = restore_checkpoint(data, device="cpu")
+    assert isinstance(restored["rng_state"], dict)
+
+    payload.pop("rng_state")
+    legacy = io.BytesIO()
+    torch.save(payload, legacy)
+    restored_legacy = restore_checkpoint(legacy.getvalue(), device="cpu")
+    assert restored_legacy["resumable"] is True
+    assert restored_legacy["rng_state"] is None
+
+
+def test_checkpoint_resume_reproduces_next_epoch_with_saved_rng_state():
+    from torch.utils.data import DataLoader, TensorDataset
+    from neural_lab.rng import capture_rng_state, restore_rng_state
+    from neural_lab.training import run_epoch, seed_everything
+
+    seed_everything(31415)
+    images = torch.randn(4, 3, 32, 32)
+    labels = torch.tensor([0, 1, 2, 3])
+    loader = DataLoader(TensorDataset(images, labels), batch_size=2, shuffle=False)
+    model = CifarCNN()
+    optimizer = torch.optim.AdamW(model.parameters(), lr=1e-3)
+    criterion = torch.nn.CrossEntropyLoss()
+    run_epoch(model, loader, criterion, torch.device("cpu"), optimizer=optimizer)
+    history = [{
+        "epoch": 1.0, "train_loss": 1.0, "train_accuracy": 0.5,
+        "val_loss": 1.1, "val_accuracy": 0.4,
+    }]
+    rng_state = capture_rng_state()
+    buffer = io.BytesIO()
+    save_checkpoint(
+        buffer, model, epoch=1, optimizer=optimizer, history=history,
+        run_config=COMPLETE_CONFIG, rng_state=rng_state,
+    )
+
+    run_epoch(model, loader, criterion, torch.device("cpu"), optimizer=optimizer)
+    uninterrupted = {key: value.detach().clone() for key, value in model.state_dict().items()}
+
+    restored = restore_checkpoint(buffer.getvalue(), device="cpu")
+    restore_rng_state(restored["rng_state"])
+    run_epoch(
+        restored["model"], loader, criterion, torch.device("cpu"),
+        optimizer=restored["optimizer"],
+    )
+    for key, value in restored["model"].state_dict().items():
+        assert torch.equal(value, uninterrupted[key])
