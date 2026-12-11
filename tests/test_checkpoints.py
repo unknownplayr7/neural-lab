@@ -51,6 +51,7 @@ def _checkpoint_bytes(*, config=None, with_optimizer=True, with_scheduler=False,
         history=[{"epoch": 1.0}, {"epoch": 2.0}, {"epoch": 3.0}, {"epoch": 4.0}],
         run_config=config,
         experiment_record_id=experiment_record_id,
+        history_schema_version=None,
     )
     return buffer.getvalue()
 

@@ -208,6 +208,7 @@ def save_checkpoint(
     scheduler: Any | None = None,
     early_stopping_state: dict[str, Any] | None = None,
     experiment_record_id: str | None = None,
+    history_schema_version: int | None = 1,
 ) -> None:
     """Serialize a checkpoint to an already-open binary file.
 
@@ -221,6 +222,7 @@ def save_checkpoint(
         "accuracy": accuracy,
         "architecture": getattr(model, "architecture_name", "CifarCNN"),
         "history": history or [],
+        "history_schema_version": history_schema_version,
         "run_config": run_config or {},
         "optimizer_state_dict": _cpu_tree(optimizer.state_dict()) if optimizer is not None else None,
         "scheduler_state_dict": _cpu_tree(scheduler.state_dict()) if scheduler is not None else None,
@@ -277,14 +279,47 @@ def validate_checkpoint_payload(payload: Any) -> dict[str, Any]:
     history = payload.get("history", [])
     if not isinstance(history, list):
         raise ValueError("Checkpoint history must be a list")
+    history_schema_version = payload.get("history_schema_version")
+    if history_schema_version not in (None, 1) or isinstance(history_schema_version, bool):
+        raise ValueError("Checkpoint history_schema_version is unsupported")
+    required_history_fields = {
+        "epoch", "train_loss", "val_loss", "train_accuracy", "val_accuracy",
+    }
+    allowed_history_fields = required_history_fields | {
+        "seconds", "learning_rate", "next_learning_rate", "early_stopped",
+    }
     for index, row in enumerate(history):
         if not isinstance(row, dict):
             raise ValueError(f"Checkpoint history entry {index} must be a mapping")
+        if history_schema_version == 1:
+            missing = required_history_fields.difference(row)
+            if missing:
+                raise ValueError(
+                    f"Checkpoint history entry {index} is missing required fields: "
+                    + ", ".join(sorted(missing))
+                )
+        unknown = set(row).difference(allowed_history_fields)
+        if unknown:
+            raise ValueError(
+                f"Checkpoint history entry {index} contains unknown fields: "
+                + ", ".join(sorted(str(key) for key in unknown))
+            )
         for key, value in row.items():
             if not isinstance(key, str) or isinstance(value, bool) or not isinstance(value, (int, float)):
                 raise ValueError(f"Checkpoint history entry {index} contains an invalid value")
             if not torch.isfinite(torch.tensor(float(value))).item():
                 raise ValueError(f"Checkpoint history entry {index} contains a non-finite value")
+            numeric = float(value)
+            if key == "epoch" and (numeric <= 0 or not numeric.is_integer()):
+                raise ValueError(f"Checkpoint history entry {index} epoch must be a positive integer")
+            if key in {"train_loss", "val_loss", "seconds"} and numeric < 0:
+                raise ValueError(f"Checkpoint history entry {index} {key} cannot be negative")
+            if key in {"train_accuracy", "val_accuracy"} and not 0 <= numeric <= 1:
+                raise ValueError(f"Checkpoint history entry {index} {key} must be between 0 and 1")
+            if key in {"learning_rate", "next_learning_rate"} and numeric <= 0:
+                raise ValueError(f"Checkpoint history entry {index} {key} must be positive")
+            if key == "early_stopped" and numeric not in (0, 1):
+                raise ValueError(f"Checkpoint history entry {index} early_stopped must be 0 or 1")
 
     config = payload.get("run_config", {})
     if not isinstance(config, dict):
