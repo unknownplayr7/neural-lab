@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import random
 from typing import Any
 
@@ -42,17 +43,35 @@ def validate_rng_state(state: Any) -> None:
     """Reject malformed RNG metadata before attempting to restore any stream."""
     if not isinstance(state, dict):
         raise ValueError("Checkpoint rng_state must be a mapping")
+    allowed = {"python", "numpy", "torch_cpu", "torch_cuda", "torch_mps"}
+    if set(state).difference(allowed):
+        raise ValueError("Checkpoint rng_state contains unknown fields")
     python_state = state.get("python")
     if not isinstance(python_state, (tuple, list)) or len(python_state) != 3:
         raise ValueError("Checkpoint Python RNG state is malformed")
-    if not isinstance(python_state[1], (tuple, list)) or not all(
-        isinstance(item, int) and not isinstance(item, bool) for item in python_state[1]
-    ):
+    internal = python_state[1]
+    if (not isinstance(python_state[0], int) or isinstance(python_state[0], bool)
+            or not isinstance(internal, (tuple, list)) or len(internal) != 625
+            or not all(isinstance(item, int) and not isinstance(item, bool) for item in internal)
+            or (python_state[2] is not None and (
+                isinstance(python_state[2], bool) or not isinstance(python_state[2], (int, float))
+                or not math.isfinite(float(python_state[2]))
+            ))):
         raise ValueError("Checkpoint Python RNG state is malformed")
     numpy_state = state.get("numpy")
-    if not isinstance(numpy_state, dict) or not isinstance(numpy_state.get("keys"), list):
-        raise ValueError("Checkpoint NumPy RNG state is malformed")
-    if not all(isinstance(item, int) and not isinstance(item, bool) for item in numpy_state["keys"]):
+    if (not isinstance(numpy_state, dict)
+            or not isinstance(numpy_state.get("bit_generator"), str)
+            or not isinstance(numpy_state.get("keys"), list)
+            or len(numpy_state["keys"]) != 624
+            or not all(isinstance(item, int) and not isinstance(item, bool) for item in numpy_state["keys"])
+            or isinstance(numpy_state.get("position"), bool)
+            or not isinstance(numpy_state.get("position"), int)
+            or not 0 <= numpy_state["position"] <= 624
+            or numpy_state.get("has_gaussian") not in (0, 1)
+            or isinstance(numpy_state.get("has_gaussian"), bool)
+            or isinstance(numpy_state.get("cached_gaussian"), bool)
+            or not isinstance(numpy_state.get("cached_gaussian"), (int, float))
+            or not math.isfinite(float(numpy_state["cached_gaussian"]))):
         raise ValueError("Checkpoint NumPy RNG state is malformed")
     if not _is_byte_tensor(state.get("torch_cpu")):
         raise ValueError("Checkpoint PyTorch CPU RNG state is malformed")
