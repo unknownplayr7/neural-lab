@@ -16,8 +16,6 @@ from neural_lab.model import (
     checkpoint_resume_progress,
     validate_checkpoint_payload,
 )
-from neural_lab.rng import validate_rng_state
-
 def can_save_resumable_checkpoint(
     optimizer: Any,
     run_config: Any,

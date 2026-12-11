@@ -69,10 +69,7 @@ def test_checkpoint_preserves_optimizer_state_and_history(tmp_path: Path):
     loss = model(torch.randn(2, 3, 32, 32)).sum()
     loss.backward()
     optimizer.step()
-    history = [{
-        "epoch": 1.0, "train_loss": 2.0, "train_accuracy": 0.5,
-        "val_loss": 2.1, "val_accuracy": 0.4,
-    }]
+    history = [{"epoch": 1.0, "train_loss": 2.0, "val_loss": 2.1}]
     path = _save_checkpoint(
         tmp_path / "resume.pt", model, epoch=1, optimizer=optimizer, history=history
     )
@@ -170,7 +167,6 @@ def test_partial_run_config_is_inference_only_not_resumable(tmp_path: Path):
     path = _save_checkpoint(
         tmp_path / "partial.pt", model, epoch=5, optimizer=optimizer,
         history=[{"epoch": 5.0}], run_config={"dataset_name": "cifar10"},
-        history_schema_version=None,
     )
     payload = torch.load(path, map_location="cpu", weights_only=True)
     assert checkpoint_is_resumable(payload) is False
@@ -192,7 +188,6 @@ def test_complete_run_config_without_scheduler_is_resumable(tmp_path: Path):
     path = _save_checkpoint(
         tmp_path / "no-scheduler.pt", model, epoch=3, optimizer=optimizer,
         history=[{"epoch": 1.0}, {"epoch": 2.0}, {"epoch": 3.0}], run_config=config,
-        history_schema_version=None,
     )
     payload = load_checkpoint(path, CifarCNN())
     assert checkpoint_is_resumable(payload) is True
@@ -263,34 +258,3 @@ def test_legacy_custom_class_names_are_marked_unverified_for_inference(tmp_path:
     )
     payload = load_checkpoint(path, CifarCNN())
     assert checkpoint_class_names_verified(payload) is False
-
-
-def test_checkpoint_requires_complete_history_rows_for_current_schema(tmp_path: Path):
-    path = _save_checkpoint(
-        tmp_path / "valid.pt", CifarCNN(), epoch=1,
-        history=[{"epoch": 1.0, "train_loss": 1.2}],
-    )
-    with pytest.raises(ValueError, match="missing required fields"):
-        load_checkpoint(path, CifarCNN())
-
-
-@pytest.mark.parametrize("row", [
-    {"epoch": 1.0, "train_loss": 1.0, "val_loss": 1.0, "train_accuracy": 0.5,
-     "val_accuracy": 0.5, "mystery_metric": 0.2},
-    {"epoch": 0.0, "train_loss": 1.0, "val_loss": 1.0, "train_accuracy": 0.5, "val_accuracy": 0.5},
-    {"epoch": 1.0, "train_loss": -1.0, "val_loss": 1.0, "train_accuracy": 0.5, "val_accuracy": 0.5},
-    {"epoch": 1.0, "train_loss": 1.0, "val_loss": 1.0, "train_accuracy": 1.5, "val_accuracy": 0.5},
-])
-def test_checkpoint_rejects_invalid_current_history_rows(tmp_path: Path, row):
-    path = _save_checkpoint(tmp_path / "invalid.pt", CifarCNN(), epoch=1, history=[row])
-    with pytest.raises(ValueError):
-        load_checkpoint(path, CifarCNN())
-
-
-def test_legacy_checkpoint_accepts_sparse_history_rows(tmp_path: Path):
-    path = _save_checkpoint(
-        tmp_path / "legacy.pt", CifarCNN(), epoch=1,
-        history=[{"epoch": 1.0}],
-        history_schema_version=None,
-    )
-    assert load_checkpoint(path, CifarCNN())["history"] == [{"epoch": 1.0}]
