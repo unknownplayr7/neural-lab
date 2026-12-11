@@ -203,7 +203,7 @@ def test_restore_preserves_rng_state_and_accepts_legacy_without_it():
 
 def test_checkpoint_resume_reproduces_next_epoch_with_saved_rng_state():
     from torch.utils.data import DataLoader, TensorDataset
-    from neural_lab.rng import restore_rng_state
+    from neural_lab.rng import capture_rng_state, restore_rng_state
     from neural_lab.training import run_epoch, seed_everything
 
     seed_everything(31415)
