@@ -16,6 +16,7 @@ from neural_lab.checkpoints import can_save_resumable_checkpoint, restore_checkp
 from neural_lab.data import dataset_stats, evaluation_loader_config, make_loaders
 from neural_lab.model import CIFAR10_CLASSES, build_model, available_device, save_checkpoint
 from neural_lab.training import evaluate_classifier, run_epoch, seed_everything, update_early_stopping
+from neural_lab.rng import capture_rng_state, restore_rng_state
 from neural_lab.labels import display_class_name
 from neural_lab.benchmark import benchmark_to_csv, benchmark_to_json, run_inference_benchmark
 from neural_lab.experiments import (
@@ -72,6 +73,8 @@ if "experiment_record" not in st.session_state:
     st.session_state.experiment_record = None
 if "benchmark_results" not in st.session_state:
     st.session_state.benchmark_results = []
+if "rng_state" not in st.session_state:
+    st.session_state.rng_state = None
 
 
 def device_options() -> list[str]:
@@ -194,6 +197,7 @@ with tab_train:
             st.session_state.model = model
             st.session_state.optimizer = optimizer
             st.session_state.scheduler = scheduler
+            st.session_state.rng_state = capture_rng_state()
             st.session_state.early_stopping_state = {"best_loss": float("inf"), "bad_epochs": 0, "stopped": False}
             st.session_state.class_names = class_names
             st.session_state.class_names_verified = True
@@ -256,11 +260,15 @@ with tab_train:
 
                     if hasattr(train_loader.dataset, "set_epoch"):
                         train_loader.dataset.set_epoch(epoch_number - 1)
+                    if st.session_state.rng_state is not None:
+                        restore_rng_state(st.session_state.rng_state)
+                        st.session_state.rng_state = None
                     epoch_learning_rate = float(optimizer.param_groups[0]["lr"])
                     train_metrics = run_epoch(
                         model, train_loader, criterion, device, optimizer=optimizer, on_batch=batch_callback
                     )
                     validation_metrics = run_epoch(model, validation_loader, criterion, device)
+                    st.session_state.rng_state = capture_rng_state()
                     if st.session_state.scheduler is not None:
                         st.session_state.scheduler.step(validation_metrics["loss"])
                     if config.get("early_stopping_enabled", False):
@@ -340,6 +348,7 @@ with tab_train:
                                 st.session_state.experiment_record["run_id"]
                                 if st.session_state.experiment_record is not None else None
                             ),
+                            rng_state=st.session_state.rng_state,
                         )
                     st.success(f"Saved resumable checkpoint to {saved}")
                 except (OSError, ValueError) as exc:
@@ -452,7 +461,7 @@ with tab_evaluate:
             for key in (
                 "model", "optimizer", "scheduler", "early_stopping_state",
                 "class_names", "class_names_verified", "model_dataset", "current_epoch", "history",
-                "run_config", "last_eval",
+                "run_config", "last_eval", "rng_state",
             ):
                 setattr(st.session_state, key, restored[key])
             st.session_state.experiment_record = (
@@ -464,6 +473,11 @@ with tab_evaluate:
                     "Resumed checkpoint with complete training state at epoch {}."
                     .format(restored["current_epoch"])
                 )
+                if restored["rng_state"] is None:
+                    st.warning(
+                        "This older checkpoint has no saved RNG state. Training can resume, "
+                        "but the random sequence cannot be reproduced exactly."
+                    )
                 if st.session_state.experiment_record is None:
                     st.warning(
                         "This checkpoint has no matching valid local experiment record. "
