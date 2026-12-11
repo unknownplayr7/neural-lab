@@ -1,9 +1,13 @@
+import random
+
+import numpy as np
 import pytest
 import torch
 from torch import nn
 from torch.utils.data import DataLoader, TensorDataset
 
 from neural_lab.training import evaluate_classifier, run_epoch, seed_everything
+from neural_lab.rng import capture_rng_state, restore_rng_state
 
 
 def tiny_loader():
@@ -73,3 +77,19 @@ def test_classifier_evaluation_collects_only_requested_mistakes():
     for mistake in metrics["misclassified"]:
         assert mistake["image"].shape == (3, 8, 8)
         assert 0 <= mistake["confidence"] <= 1
+
+
+def test_rng_state_round_trip_restores_python_numpy_and_torch_streams():
+    seed_everything(90210)
+    state = capture_rng_state()
+    expected = (random.random(), float(np.random.random()), torch.rand(4))
+
+    random.seed(1)
+    np.random.seed(1)
+    torch.manual_seed(1)
+    restore_rng_state(state)
+    actual = (random.random(), float(np.random.random()), torch.rand(4))
+
+    assert actual[0] == expected[0]
+    assert actual[1] == expected[1]
+    assert torch.equal(actual[2], expected[2])

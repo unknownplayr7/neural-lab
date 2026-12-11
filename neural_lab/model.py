@@ -8,6 +8,8 @@ from uuid import UUID
 import torch
 from torch import nn
 
+from neural_lab.rng import capture_rng_state, validate_rng_state
+
 CIFAR10_CLASSES = (
     "airplane", "automobile", "bird", "cat", "deer",
     "dog", "frog", "horse", "ship", "truck",
@@ -209,6 +211,7 @@ def save_checkpoint(
     early_stopping_state: dict[str, Any] | None = None,
     experiment_record_id: str | None = None,
     history_schema_version: int | None = 1,
+    rng_state: dict[str, Any] | None = None,
 ) -> None:
     """Serialize a checkpoint to an already-open binary file.
 
@@ -223,6 +226,7 @@ def save_checkpoint(
         "architecture": getattr(model, "architecture_name", "CifarCNN"),
         "history": history or [],
         "history_schema_version": history_schema_version,
+        "rng_state": rng_state if rng_state is not None else capture_rng_state(),
         "run_config": run_config or {},
         "optimizer_state_dict": _cpu_tree(optimizer.state_dict()) if optimizer is not None else None,
         "scheduler_state_dict": _cpu_tree(scheduler.state_dict()) if scheduler is not None else None,
@@ -275,6 +279,9 @@ def validate_checkpoint_payload(payload: Any) -> dict[str, Any]:
         or not 0.0 <= float(accuracy) <= 1.0
     ):
         raise ValueError("Checkpoint accuracy must be between 0 and 1")
+
+    if "rng_state" in payload:
+        validate_rng_state(payload["rng_state"])
 
     history = payload.get("history", [])
     if not isinstance(history, list):

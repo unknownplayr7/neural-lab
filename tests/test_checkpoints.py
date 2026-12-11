@@ -184,3 +184,18 @@ def test_checkpoint_resume_continues_updating_original_experiment_record(tmp_pat
     assert reloaded["run_id"] == record["run_id"]
     assert len(reloaded["history"]) == 5
     assert reloaded["history"][-1]["epoch"] == 5.0
+
+
+def test_restore_preserves_rng_state_and_accepts_legacy_without_it():
+    data = _checkpoint_bytes(config=COMPLETE_CONFIG)
+    payload = torch.load(io.BytesIO(data), weights_only=True)
+    assert isinstance(payload["rng_state"], dict)
+    restored = restore_checkpoint(data, device="cpu")
+    assert isinstance(restored["rng_state"], dict)
+
+    payload.pop("rng_state")
+    legacy = io.BytesIO()
+    torch.save(payload, legacy)
+    restored_legacy = restore_checkpoint(legacy.getvalue(), device="cpu")
+    assert restored_legacy["resumable"] is True
+    assert restored_legacy["rng_state"] is None
